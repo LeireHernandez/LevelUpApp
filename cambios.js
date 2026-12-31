@@ -90,6 +90,13 @@ function upcoming(days){
     weeklyBlocks.filter(b => b.notify && (b.days||[]).includes(d.getDay()) && !b.exc?.[key]?.skip)
       .forEach(b => { const s = b.exc?.[key]?.start || b.start;
         add("b"+b.id+key, "🗓️ " + b.name, "Empieza a las " + s, s, 10); });
+    if (notifSettings.morningMotivation && notifSettings.morningHour)
+      add("morning"+key, "🌿 Buenos días, " + plant.name, "Mira lo que toca hoy", notifSettings.morningHour, 0);
+    if (notifSettings.waterCheckpoint && !isDisabledCore("agua"))
+      (coreParams.agua.checkpoints||[]).forEach(c => {
+        if (i === 0 && hydration.loggedToday >= c.liters) return;
+        add("w"+c.time+key, "💧 Agua", "A las " + c.time + " deberías llevar " + c.liters + " L", c.time, 20);
+      });
   }
   return list;
 }
@@ -111,6 +118,19 @@ window.scheduleNotifications = function(){
     } catch(e) { console.warn(e); }
   }, 1500);
 };
+
+// En la app, los avisos con hora ya están programados: la comprobación en vivo solo mira necesidades
+if (LN) {
+  const oldChecks = window.runNotifChecks;
+  window.runNotifChecks = function(){
+    const keys = ["dailyHabitHour","morningMotivation","waterCheckpoint"];
+    const saved = keys.map(k => notifSettings[k]);
+    keys.forEach(k => notifSettings[k] = false);
+    try { oldChecks(); } finally { keys.forEach((k,i) => notifSettings[k] = saved[i]); }
+  };
+}
+// Al cambiar cualquier ajuste se vuelven a programar
+document.addEventListener("change", () => setTimeout(() => scheduleNotifications(), 0));
 
 // En la app Android no existe "Notification": se usa el permiso nativo
 if (LN) {
