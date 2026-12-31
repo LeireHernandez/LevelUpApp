@@ -74,6 +74,40 @@ window.renderSchedule = function(){
 };
 
 // ── Avisos ──
+// Calcula a qué hora bajará cada necesidad del límite
+function lowNeeds(){
+  const out = [], limit = notifSettings.lowNeedPercent || 10, start = Date.now();
+  const perDays = {strength:coreParams.deporte?.diasMaxSinHacer, intelligence:coreParams.aleman?.diasMaxSinHacer,
+    entertainment:coreParams.lectura?.diasMaxSinHacer || 2};
+  const getters = {hydration:"getCurrentHydrationLevel", energy:"getCurrentEnergyLevel", vitality:"getCurrentSleepLevel",
+    calmness:"getCurrentCalmnessLevel", flexibility:"getCurrentFlexibilityLevel"};
+  const add = (n, at) => out.push({id:strId("low"+n.id), title:"🌱 " + plant.name + ": " + n.name + " baja",
+    body:n.name + " está al " + limit + "% o menos", schedule:{at:new Date(at), allowWhileIdle:true}});
+  const timed = [];
+  getAllNeeds().forEach(n => {
+    const val = needValue(n.id);
+    if (val <= limit || isNeedProtected(n.id)) return;
+    if (perDays[n.id]) add(n, start + (val-limit) / (100/(perDays[n.id]*24)) * 3600000);
+    else timed.push(n);
+  });
+  // El resto depende de la hora: se simula lo que queda de hoy, cada 10 minutos
+  const Real = Date, end = new Real().setHours(23,59,0,0);
+  let fake = start;
+  window.Date = class extends Real {
+    constructor(...a){ if (a.length) super(...a); else super(fake); }
+    static now(){ return fake; }
+  };
+  try {
+    for (fake = start + 600000; fake <= end && timed.length; fake += 600000) {
+      for (let i = timed.length-1; i >= 0; i--) {
+        const n = timed[i], habit = customHabits.find(h => h.id === n.id || getHabitNeedId(h) === n.id);
+        const val = getters[n.id] ? window[getters[n.id]]?.() : habit ? getCurrentCustomNeedLevel(habit) : undefined;
+        if (val <= limit) { add(n, fake); timed.splice(i,1); }
+      }
+    }
+  } finally { window.Date = Real; updateAllLevels(); }
+  return out;
+}
 function upcoming(days){
   const list = [], now = Date.now();
   for (let i = 0; i < days; i++) {
@@ -98,7 +132,7 @@ function upcoming(days){
         add("w"+c.time+key, "💧 Agua", "A las " + c.time + " deberías llevar " + c.liters + " L", c.time, 20);
       });
   }
-  return list;
+  return list.concat(lowNeeds()).sort((a,b) => a.schedule.at - b.schedule.at).slice(0,200);
 }
 let timer, webTimers = [];
 window.scheduleNotifications = function(){
@@ -119,16 +153,8 @@ window.scheduleNotifications = function(){
   }, 1500);
 };
 
-// En la app, los avisos con hora ya están programados: la comprobación en vivo solo mira necesidades
-if (LN) {
-  const oldChecks = window.runNotifChecks;
-  window.runNotifChecks = function(){
-    const keys = ["dailyHabitHour","morningMotivation","waterCheckpoint"];
-    const saved = keys.map(k => notifSettings[k]);
-    keys.forEach(k => notifSettings[k] = false);
-    try { oldChecks(); } finally { keys.forEach((k,i) => notifSettings[k] = saved[i]); }
-  };
-}
+// En la app todos los avisos están programados: se apaga la comprobación en vivo para no repetirlos
+if (LN) window.runNotifChecks = function(){};
 // Al cambiar cualquier ajuste se vuelven a programar
 document.addEventListener("change", () => setTimeout(() => scheduleNotifications(), 0));
 
@@ -170,5 +196,16 @@ open.onclick = () => {
   dlg.showModal(); area.select();
 };
 document.querySelector("#page-editar .page-header").after(open);
+// Comprobación: qué avisos hay programados de verdad
+const check = document.createElement("button");
+check.className = "btn btn-secondary btn-sm"; check.textContent = "🔎 Ver avisos programados";
+check.onclick = async () => {
+  if (!LN) return alert("Estás en la versión WEB: aquí no hay avisos con la app cerrada.");
+  const perm = (await LN.checkPermissions()).display;
+  const list = (await LN.getPending()).notifications.sort((a,b) => new Date(a.schedule?.at) - new Date(b.schedule?.at));
+  alert("Permiso: " + perm + "\nActivadas: " + notifSettings.enabled + "\nProgramados: " + list.length + "\n\n" +
+    list.slice(0,10).map(n => new Date(n.schedule?.at).toLocaleString("es-ES") + " · " + n.title).join("\n"));
+};
+open.after(check);
 renderSchedule();
 })();
